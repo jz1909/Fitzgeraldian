@@ -5,12 +5,18 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "huggingface-hub>=2.7.0",
     "numpy>=2.4.6",
+    "pyarrow>=26.0.1",
+    "regex>=2026.12.10",
     "requests>=2.34.2",
+    "tiktoken>=0.14.0",
     "torch>=2.15.0",
+    "typer>=0.29.3",
 ]
 
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
+    "pytest>=9.2.0",
 ]

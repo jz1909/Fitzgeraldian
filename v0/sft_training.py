@@ -198,9 +198,9 @@ if __name__ == "__main__":
     #How many iterations per evaluation do we average the loss over
     eval_iters = 200
 
-    fitzgerald = "data/fitzgerald_data/input.txt"
-    fitzgerald_train = "data/fitzgerald_data/sft_train.jsonl"
-    fitzgerald_val = "data/fitzgerald_data/sft_val.jsonl"
+    fitzgerald = "../data/fitzgerald_data/input.txt"
+    fitzgerald_train = "../data/fitzgerald_data/sft_train.jsonl"
+    fitzgerald_val = "../data/fitzgerald_data/sft_val.jsonl"
 
     corpus = Corpus(fitzgerald)
     model, tok = load_grow("fitzgerald_model.pth")

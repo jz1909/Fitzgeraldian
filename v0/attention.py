@@ -249,7 +249,7 @@ if __name__ == "__main__":
     eval_iters = 200
 
     shakespeare = "input.txt"
-    fitzgerald = "data/fitzgerald_data/input.txt"
+    fitzgerald = "../data/fitzgerald_data/input.txt"
 
     corpus = Corpus(fitzgerald)
     model = BigramLM(num_heads=n_head, n_layer=n_layers, vocab_size=corpus.tokenizer.vocab_size, block_size=block_size, n_embd=n_embd).to(device)
