@@ -188,7 +188,7 @@ class BPETokenizer:
         merges = {(a,b): idx for a,b,idx in data}
         return cls(merges)
 
-def main(input: Path, vocab_size:int = 1024, out: Path = Path("data/tokenizer/mini_1024.json")):
+def main(input: Path, vocab_size:int = 1024, out: Path = Path(__file__).parent.parent / "data" / "tokenizer" / "mini_1024.json"):
 
     text = input.read_text(encoding="utf-8")
     new_tokenizer = BPETokenizer()

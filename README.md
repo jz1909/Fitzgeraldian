@@ -88,6 +88,8 @@ uv run python data/build_sft_data.py                  # mine the chat conversati
 ## Layout
 
 ```
+v1/                     the new ~200M models (in progress)
+  tokenizer.py            byte-level BPE trainer, wrapped in tiktoken for fast encoding
 v0/                     the original character-level Fitzgerald model, kept as a reference
   attention.py            the transformer and the pretraining loop
   corpus.py               character tokenizer (+ chat special tokens) and batching
@@ -101,7 +103,7 @@ data/corpus_data.ipynb  corpus analysis (paragraph lengths and so on)
 data/fitzgerald_data/   the cleaned Fitzgerald corpus and SFT conversations, used by v0
 ```
 
-The new code for the 200M models will go in the repo root as it gets written.
+The new code for the 200M models goes in `v1/` as it gets written.
 
 ## Further down the line
 
