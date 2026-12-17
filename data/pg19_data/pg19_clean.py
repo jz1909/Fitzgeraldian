@@ -10,16 +10,23 @@ import typer
 RAW = Path(__file__).parent / "data"
 CLEAN = Path(__file__).parent / "clean"
 
-CREDITS_RE = re.compile(r"^(Produced by|E-?text prepared by|This [Ee]-?text|Transcribed from)")
+CREDITS_RE = re.compile(
+    r"^(Produced by|E-?text prepared by|This [Ee]-?text|Transcribed from)"
+)
 TRANSCRIBER_RE = re.compile(r"Transcriber'?s? [Nn]ote")
 END_RE = re.compile(r"End of (the |this )?Project Gutenberg")
 ILLUSTRATION_RE = re.compile(r"\[Illustration[^\]]*\]")
 SPEAKER_RE = re.compile(r"^[A-Z][A-Z .']{1,29}\.?$")
 
 CHAR_MAP = {
-    "“": '"', "”": '"', "‘": "'", "’": "'",
+    "“": '"',
+    "”": '"',
+    "‘": "'",
+    "’": "'",
     "_": "",
-    " ": " ", "\t": " ", "\r": "",
+    " ": " ",
+    "\t": " ",
+    "\r": "",
 }
 
 
@@ -27,16 +34,25 @@ def strip_boilerplate(text: str) -> str:
 
     end = END_RE.search(text, max(0, len(text) - 5000))
     if end:
-        text = text[:end.start()]
+        text = text[: end.start()]
 
-    notes = [m.start() for m in TRANSCRIBER_RE.finditer(text) if m.start() > max(len(text) - 5000, len(text) // 2)]
+    notes = [
+        m.start()
+        for m in TRANSCRIBER_RE.finditer(text)
+        if m.start() > max(len(text) - 5000, len(text) // 2)
+    ]
     if notes:
-        text = text[:notes[0]]
+        text = text[: notes[0]]
 
     paragraphs = re.split(r"\n\s*\n", text.strip())
     head = paragraphs[:5]
-    head = [p for p in head if not CREDITS_RE.match(p.strip()) and not TRANSCRIBER_RE.search(p)
-            and "typographical" not in p]
+    head = [
+        p
+        for p in head
+        if not CREDITS_RE.match(p.strip())
+        and not TRANSCRIBER_RE.search(p)
+        and "typographical" not in p
+    ]
 
     return "\n\n".join(head + paragraphs[5:])
 
@@ -114,18 +130,23 @@ def clean_file(path: Path) -> tuple[str, int, int, int]:
     return path.name, books, raw_chars, clean_chars
 
 
-def main(splits: Annotated[list[str], typer.Option()] = ["validation", "test", "train"],
-         workers: int = 8):
+def main(splits: Annotated[list[str] | None, typer.Option()] = None, workers: int = 8):
 
+    if splits is None:
+        splits = ["validation", "test", "train"]
     CLEAN.mkdir(exist_ok=True)
     files = [p for split in splits for p in sorted(RAW.glob(f"{split}-*.parquet"))]
 
     with Pool(workers) as pool:
-        for name, books, raw_chars, clean_chars in pool.imap_unordered(clean_file, files):
+        for name, books, raw_chars, clean_chars in pool.imap_unordered(
+            clean_file, files
+        ):
             if books == 0:
                 print(f"skip {name} (already cleaned)")
             else:
-                print(f"{name}: {books} books, {raw_chars / 1e6:.1f}M -> {clean_chars / 1e6:.1f}M chars")
+                print(
+                    f"{name}: {books} books, {raw_chars / 1e6:.1f}M -> {clean_chars / 1e6:.1f}M chars"
+                )
 
 
 if __name__ == "__main__":

@@ -3,22 +3,24 @@ import random
 import re
 from pathlib import Path
 
-PLAY_RE =  re.compile(r"""
+PLAY_RE = re.compile(
+    r"""
     ([A-Z][A-Z .']{1,29})      # speaker - a capital letter, then 1-29 more caps/space/./'
     (?:\ (\[[^\]]*\]))?        # optional " [stage direction]"
     [.:]\                      # a period or colon and a space 
     (?=.*[a-z])                # the speech contains at least one lowercase letter
     (.+)                       # the speech itself
-""", re.VERBOSE | re.DOTALL)
+""",
+    re.VERBOSE | re.DOTALL,
+)
 
 
-
-def load_paragraphs(path:str) -> list[tuple[int, str]]:
+def load_paragraphs(path: str) -> list[tuple[int, str]]:
     """
-    Dissect file into list of paragraphs matched with its offset, where offset is the place in the file where the paragraph starts 
+    Dissect file into list of paragraphs matched with its offset, where offset is the place in the file where the paragraph starts
     """
 
-    with open(path, encoding='utf-8') as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
 
     result = []
@@ -33,14 +35,14 @@ def load_paragraphs(path:str) -> list[tuple[int, str]]:
 
         if len(paragraph) > 0:
             result.append((offset_count, paragraph))
-        
-        #+2 to account for \n
+
+        # +2 to account for \n
         offset_count += paragraph_length + 2
 
     return result
 
 
-def classify(text:str)->str:
+def classify(text: str) -> str:
     """
     Looks at a paragraph and label it with play, quote, or other
     """
@@ -55,7 +57,8 @@ def classify(text:str)->str:
 
     return "other"
 
-def find_runs(paragraphs: list[tuple[int, str]])-> list[list[tuple[int, str, str]]]:
+
+def find_runs(paragraphs: list[tuple[int, str]]) -> list[list[tuple[int, str, str]]]:
     """
     group consecutive diaglogue paragraphs into runs, which is one stretch of conversation
     """
@@ -85,18 +88,19 @@ def find_runs(paragraphs: list[tuple[int, str]])-> list[list[tuple[int, str, str
 
     return total_runs
 
-def clean_play_line(text:str) -> tuple[str, str] | None:
+
+def clean_play_line(text: str) -> tuple[str, str] | None:
     """
     Turn a line of play dialogue into a tuple of (speaker, speech)
     """
 
     DIRECTION_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 
-    dialogue = PLAY_RE.match(text)   
+    dialogue = PLAY_RE.match(text)
     if dialogue is None:
         return None
 
-    speaker, direction, speech = dialogue.groups()
+    speaker, _direction, speech = dialogue.groups()
     speech = DIRECTION_RE.sub(" ", speech)
 
     speech = re.sub(r"\s+", " ", speech).strip()
@@ -105,6 +109,7 @@ def clean_play_line(text:str) -> tuple[str, str] | None:
         return None
 
     return (speaker.strip(), speech)
+
 
 def extract_quote(text: str) -> tuple[str, bool] | None:
     """
@@ -203,7 +208,10 @@ def assign_roles(turns: list[dict]) -> list[dict]:
     First turn is the user, then alternate
     """
 
-    return [{"role": "user" if i % 2 == 0 else "assistant", "content": t["content"]} for i, t in enumerate(turns)]
+    return [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": t["content"]}
+        for i, t in enumerate(turns)
+    ]
 
 
 def split_train_val(convs: list[dict], cutoff: int) -> tuple[list[dict], list[dict]]:
@@ -218,8 +226,13 @@ def split_train_val(convs: list[dict], cutoff: int) -> tuple[list[dict], list[di
 
 def write_jsonl(convs: list[dict], path: Path):
     with open(path, "w", encoding="utf-8") as f:
-        for c in convs:
-            f.write(json.dumps({"messages": c["messages"], "source": c["source"]}, ensure_ascii=False) + "\n")
+        f.writelines(
+            json.dumps(
+                {"messages": c["messages"], "source": c["source"]}, ensure_ascii=False
+            )
+            + "\n"
+            for c in convs
+        )
 
 
 def print_stats(train: list[dict], val: list[dict]):
@@ -227,8 +240,10 @@ def print_stats(train: list[dict], val: list[dict]):
         lengths = sorted(rendered_len(c["messages"]) for c in convs)
         turns = sum(len(c["messages"]) for c in convs) / len(convs)
         sources = {s: sum(c["source"] == s for c in convs) for s in ("play", "quote")}
-        print(f"{name}: {len(convs)} conversations {sources}, {turns:.1f} turns avg, "
-              f"length median {lengths[len(lengths) // 2]} / p90 {lengths[int(0.9 * len(lengths))]} / max {lengths[-1]}")
+        print(
+            f"{name}: {len(convs)} conversations {sources}, {turns:.1f} turns avg, "
+            f"length median {lengths[len(lengths) // 2]} / p90 {lengths[int(0.9 * len(lengths))]} / max {lengths[-1]}"
+        )
 
     for c in random.sample(train, 3):
         print(f"\n--- {c['source']} ---")
@@ -245,9 +260,17 @@ def main():
 
     convs = []
     for run in find_runs(paragraphs):
-        for c in chunk(extract_turns(run), ):
-            convs.append({"source": run[0][2], "start": c[0]["offset"], "end": c[-1]["offset"],
-                          "messages": assign_roles(c)})
+        for c in chunk(
+            extract_turns(run),
+        ):
+            convs.append(
+                {
+                    "source": run[0][2],
+                    "start": c[0]["offset"],
+                    "end": c[-1]["offset"],
+                    "messages": assign_roles(c),
+                }
+            )
 
     train, val = split_train_val(convs, cutoff)
     write_jsonl(train, data_dir / "sft_train.jsonl")

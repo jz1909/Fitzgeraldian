@@ -1,8 +1,10 @@
 from pathlib import Path
-from huggingface_hub import HfApi, hf_hub_download
 from typing import Annotated
+
 import pyarrow.parquet as pq
 import typer
+from huggingface_hub import HfApi, hf_hub_download
+
 
 def list_files(repo_id: str) -> dict[str, list[str]]:
 
@@ -18,11 +20,15 @@ def list_files(repo_id: str) -> dict[str, list[str]]:
 
     return out
 
+
 def download_split(repo_id: str, files: list[str], out_dir: str) -> None:
     for file in files:
         print(f"Downloading {file} from {repo_id} to {out_dir}")
 
-        hf_hub_download(repo_id=repo_id, filename=file, repo_type="dataset",local_dir=out_dir)
+        hf_hub_download(
+            repo_id=repo_id, filename=file, repo_type="dataset", local_dir=out_dir
+        )
+
 
 def file_summary(path: Path) -> dict:
 
@@ -31,7 +37,9 @@ def file_summary(path: Path) -> dict:
     text_len = []
     pub_dates = []
 
-    for batch in parquet_file.iter_batches(batch_size=64, columns=["text", "publication_date"]):
+    for batch in parquet_file.iter_batches(
+        batch_size=64, columns=["text", "publication_date"]
+    ):
         text_len += [len(t) for t in batch.column("text").to_pylist()]
         pub_dates += batch.column("publication_date").to_pylist()
 
@@ -39,10 +47,18 @@ def file_summary(path: Path) -> dict:
     median_len = sorted(text_len)[len(text_len) // 2]
     median_pub_date = sorted(pub_dates)[len(pub_dates) // 2]
 
-    return {"book_count": row_count, "char_count": char_count, "median_len": median_len, "median_pub_date": median_pub_date}
+    return {
+        "book_count": row_count,
+        "char_count": char_count,
+        "median_len": median_len,
+        "median_pub_date": median_pub_date,
+    }
 
-def main(splits: Annotated[list[str], typer.Option()] = ["validation", "test", "train"]): 
 
+def main(splits: Annotated[list[str] | None, typer.Option()] = None):
+
+    if splits is None:
+        splits = ["validation", "test", "train"]
     repo_id = "emozilla/pg19"
     out_dir = Path(__file__).parent
     out_dir.mkdir(parents=True, exist_ok=True)

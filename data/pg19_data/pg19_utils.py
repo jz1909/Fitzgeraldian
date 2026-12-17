@@ -1,5 +1,6 @@
 import random
 from pathlib import Path
+
 import pyarrow.parquet as pq
 
 DATA = Path(__file__).parent / "data"
@@ -16,9 +17,16 @@ def iter_books(split: str, columns: list[str], root: Path = DATA):
             yield from batch.to_pylist()
 
 
-def sample_books(split: str,  n: int,root: Path = DATA, seed: int = 0,
-                 columns: list[str] = ["short_book_title", "publication_date", "text"]) -> list[dict]:
+def sample_books(
+    split: str,
+    n: int,
+    root: Path = DATA,
+    seed: int = 0,
+    columns: list[str] | None = None,
+) -> list[dict]:
 
+    if columns is None:
+        columns = ["short_book_title", "publication_date", "text"]
     files = split_files(split, root)
     counts = [pq.ParquetFile(p).metadata.num_rows for p in files]
     picks = sorted(random.Random(seed).sample(range(sum(counts)), n))

@@ -1,14 +1,24 @@
+import heapq
+import itertools
+import json
+import time
+from pathlib import Path
+
 import regex as re
 import tiktoken
-import json
-import heapq
-import time
 import typer
-from pathlib import Path
 
 SPLIT_PATTERN = r"""'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]++[\r\n]*|\s*[\r\n]|\s+(?!\S)|\s+"""
 
-SPECIAL_TOKENS =  ["<|endoftext|>", "<|user_start|>", "<|user_end|>", "<|assistant_start|>", "<|assistant_end|>", "<|pad|>"]
+SPECIAL_TOKENS = [
+    "<|endoftext|>",
+    "<|user_start|>",
+    "<|user_end|>",
+    "<|assistant_start|>",
+    "<|assistant_end|>",
+    "<|pad|>",
+]
+
 
 def get_chunks(text: str) -> dict[tuple[int, ...], int]:
 
@@ -25,6 +35,7 @@ def get_chunks(text: str) -> dict[tuple[int, ...], int]:
 
     return chunk_dict
 
+
 def count_pairs(chunks: dict[tuple[int, ...], int]) -> dict[tuple[int, int], int]:
 
     pair_dict = {}
@@ -38,6 +49,7 @@ def count_pairs(chunks: dict[tuple[int, ...], int]) -> dict[tuple[int, int], int
                 pair_dict[pair] += chunks[chunk]
 
     return pair_dict
+
 
 def merge(ids: tuple[int, ...], pair: tuple[int, int], new_id: int) -> tuple[int, ...]:
 
@@ -53,8 +65,8 @@ def merge(ids: tuple[int, ...], pair: tuple[int, int], new_id: int) -> tuple[int
 
     return tuple(new_tuple)
 
-class BPETokenizer:
 
+class BPETokenizer:
     def __init__(self, merges: dict[tuple[int, int], int] | None = None):
 
         self.merges = merges or {}
@@ -70,17 +82,16 @@ class BPETokenizer:
         freqs = list(chunks.values())
         pair_counts = count_pairs(chunks)
 
-
         where = {}
         for idx, word in enumerate(words):
-            for p1, p2 in zip(word, word[1:]):
+            for p1, p2 in itertools.pairwise(word):
                 pair = (p1, p2)
                 if pair not in where:
-                    where[pair] = set() 
+                    where[pair] = set()
 
                 where[pair].add(idx)
 
-        heap = [(-count, pair) for pair, count in pair_counts.items()]   
+        heap = [(-count, pair) for pair, count in pair_counts.items()]
         heapq.heapify(heap)
 
         num_merges = vocab_size - 256 - len(SPECIAL_TOKENS)
@@ -90,7 +101,8 @@ class BPETokenizer:
 
             while heap:
                 neg_count, best_pair = heapq.heappop(heap)
-                if pair_counts.get(best_pair, 0) == -neg_count: break
+                if pair_counts.get(best_pair, 0) == -neg_count:
+                    break
             else:
                 break
 
@@ -100,16 +112,16 @@ class BPETokenizer:
             for idx in curr_best_list:
                 word = words[idx]
                 freq = freqs[idx]
-                if best_pair not in zip(word, word[1:]):
+                if best_pair not in itertools.pairwise(word):
                     continue
 
-                for pair in zip(word, word[1:]):
+                for pair in itertools.pairwise(word):
                     pair_counts[pair] -= freq
                     changed.add(pair)
 
                 word = merge(word, best_pair, new_id)
                 words[idx] = word
-                for p in zip(word, word[1:]):
+                for p in itertools.pairwise(word):
                     pair_counts[p] = pair_counts.get(p, 0) + freq
                     changed.add(p)
                     where.setdefault(p, set()).add(idx)
@@ -137,24 +149,26 @@ class BPETokenizer:
 
     def _to_tiktoken(self) -> tiktoken.Encoding:
 
-        merge_ranks = {} 
-        for i in range(256+len(self.merges)):
+        merge_ranks = {}
+        for i in range(256 + len(self.merges)):
             merge_ranks[self.vocab[i]] = i
 
         specials = {}
         for j, tok in enumerate(SPECIAL_TOKENS):
             specials[tok] = 256 + len(self.merges) + j
 
-        return tiktoken.Encoding(name="pg19", pat_str=SPLIT_PATTERN,
-        mergeable_ranks=merge_ranks,
-        special_tokens = specials
+        return tiktoken.Encoding(
+            name="pg19",
+            pat_str=SPLIT_PATTERN,
+            mergeable_ranks=merge_ranks,
+            special_tokens=specials,
         )
 
     @property
     def vocab_size(self) -> int:
         return len(self.vocab)
 
-    def encode(self, text: str, allowed_special:bool = False) -> list[int]:
+    def encode(self, text: str, allowed_special: bool = False) -> list[int]:
 
         if self.enc is None:
             raise ValueError("Tokenizer has not been trained yet.")
@@ -171,24 +185,29 @@ class BPETokenizer:
         return self.enc.encode_single_token(token)
 
     def decode(self, ids: list[int]) -> str:
-        
+
         if self.enc is None:
             raise ValueError("Tokenizer has not been trained yet.")
 
         return self.enc.decode(ids)
 
     def save(self, path: str) -> None:
-        data = [[a,b, idx] for (a,b), idx in self.merges.items()]
+        data = [[a, b, idx] for (a, b), idx in self.merges.items()]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
 
     @classmethod
     def load(cls, path):
-        data=json.loads(path.read_text())
-        merges = {(a,b): idx for a,b,idx in data}
+        data = json.loads(path.read_text())
+        merges = {(a, b): idx for a, b, idx in data}
         return cls(merges)
 
-def main(input: Path, vocab_size:int = 1024, out: Path = Path(__file__).parent.parent / "data" / "tokenizer" / "mini_1024.json"):
+
+def main(
+    input: Path,
+    vocab_size: int = 1024,
+    out: Path = Path(__file__).parent.parent / "data" / "tokenizer" / "mini_1024.json",
+):
 
     text = input.read_text(encoding="utf-8")
     new_tokenizer = BPETokenizer()
@@ -198,16 +217,6 @@ def main(input: Path, vocab_size:int = 1024, out: Path = Path(__file__).parent.p
     print(f"Training Finished: {elapsed} elapsed.")
     new_tokenizer.save(out)
 
-if __name__  == "__main__":
 
+if __name__ == "__main__":
     typer.run(main)
-
-
-
-
-
-    
-
-
-
-

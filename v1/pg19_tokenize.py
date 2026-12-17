@@ -3,9 +3,8 @@ from pathlib import Path
 from typing import Annotated
 
 import numpy as np
-import pyarrow.parquet as parquet
 import typer
-
+from pyarrow import parquet
 from tokenizer import BPETokenizer
 
 ROOT = Path(__file__).parent.parent
@@ -13,13 +12,14 @@ CLEAN = ROOT / "data" / "pg19_data" / "clean"
 TOKENS = ROOT / "data" / "pg19_data" / "tokens"
 TOKENIZER = ROOT / "data" / "tokenizer" / "pg19_32k.json"
 
-def tokenize_file(path:Path) -> tuple[str, int, int]:
+
+def tokenize_file(path: Path) -> tuple[str, int, int]:
     """
     Encode one parquet file and return (name, num_books, num_tokens)
     """
 
     name = path.stem
-    out_path = TOKENS/ f"{name}.bin"
+    out_path = TOKENS / f"{name}.bin"
     books = 0
     tokens = 0
 
@@ -37,15 +37,17 @@ def tokenize_file(path:Path) -> tuple[str, int, int]:
             for text in batch.column("text").to_pylist():
                 ids = tokenizer.encode(text) + [eot_id]
                 np.array(ids, dtype=np.uint16).tofile(file)
-                books+=1
+                books += 1
                 tokens += len(ids)
 
     tmp.rename(out_path)
     return name, books, tokens
 
 
-def main(splits: Annotated[list[str], typer.Option()] = ["validation", "test", "train"], workers:int = 8):
+def main(splits: Annotated[list[str] | None, typer.Option()] = None, workers: int = 8):
 
+    if splits is None:
+        splits = ["validation", "test", "train"]
     TOKENS.mkdir(parents=True, exist_ok=True)
 
     files = []
@@ -62,10 +64,11 @@ def main(splits: Annotated[list[str], typer.Option()] = ["validation", "test", "
 
             if name.split("-")[0] not in totals:
                 totals[name.split("-")[0]] = 0
-            
+
             totals[name.split("-")[0]] += tokens
     for split, n in totals.items():
         print(f"{split}: {n:,} tokens")
+
 
 if __name__ == "__main__":
     typer.run(main)

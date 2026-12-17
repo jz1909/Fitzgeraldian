@@ -1,11 +1,11 @@
+import torch
+import torch.nn.functional as F
 from attention import BigramLM
 from corpus import tokenizer
 from sft_utils import render_conversation
-import torch
-import torch.nn.functional as F
+
 
 def load_sft(path, device) -> tuple[BigramLM, tokenizer, int]:
-
 
     checkpoint = torch.load(path, map_location=device)
     model = BigramLM(**checkpoint["config"])
@@ -17,9 +17,18 @@ def load_sft(path, device) -> tuple[BigramLM, tokenizer, int]:
 
     return model, tok, block_size
 
-def clean(input:str, tok:tokenizer) -> str:
 
-    replacements = {"“": '"', "”": '"', "‘": "'", "’": "'", "…": "...", "–": "—", "\t": " "}
+def clean(input: str, tok: tokenizer) -> str:
+
+    replacements = {
+        "“": '"',
+        "”": '"',
+        "‘": "'",
+        "’": "'",
+        "…": "...",
+        "–": "—",
+        "\t": " ",
+    }
 
     output = []
 
@@ -28,31 +37,36 @@ def clean(input:str, tok:tokenizer) -> str:
             output.append(replacements[char])
         elif char in tok.chars:
             output.append(char)
-        
 
     output = "".join(output)
     output = " ".join(output.split())
     return output.strip()
 
-def build_prompt(user_msg: str, tok:tokenizer, max_new: int, block_size:int) -> list[int]:
 
-    ids, _ = render_conversation({"messages":[{"role":"user", "content": user_msg}]}, tok)
+def build_prompt(
+    user_msg: str, tok: tokenizer, max_new: int, block_size: int
+) -> list[int]:
+
+    ids, _ = render_conversation(
+        {"messages": [{"role": "user", "content": user_msg}]}, tok
+    )
 
     ids.append(tok.encode_special("<|assistant_start|>"))
 
-    budget =  block_size - max_new
+    budget = block_size - max_new
 
-    if len(ids) > budget :
+    if len(ids) > budget:
         raise ValueError("Message to long")
 
     return ids
+
 
 @torch.no_grad()
 def generate_reply(model, tok, ids, max_new, temperature=1.0) -> tuple[str, str] | None:
     model.eval()
     device = next(model.parameters()).device
 
-    #Returns (1, T)
+    # Returns (1, T)
     idx = torch.tensor([ids], dtype=torch.long, device=device)
 
     end_id = tok.encode_special("<|assistant_end|>")
@@ -60,10 +74,15 @@ def generate_reply(model, tok, ids, max_new, temperature=1.0) -> tuple[str, str]
     reply = []
 
     for _ in range(max_new):
-        logits, _ = model.forward(idx[:, -model.block_size:, ])
-        #(1,B,C) -> (1,1,C)
-        logits = logits[:,-1,:]
-        logits = logits/temperature
+        logits, _ = model.forward(
+            idx[
+                :,
+                -model.block_size :,
+            ]
+        )
+        # (1,B,C) -> (1,1,C)
+        logits = logits[:, -1, :]
+        logits = logits / temperature
 
         probs = F.softmax(logits, dim=-1)
         next_id = torch.multinomial(probs, 1)
@@ -73,11 +92,11 @@ def generate_reply(model, tok, ids, max_new, temperature=1.0) -> tuple[str, str]
         if next_id.item() >= len(tok.chars):
             return (tok.decode(reply), "stray")
 
-        
         reply.append(next_id.item())
         idx = torch.cat([idx, next_id], dim=1)
 
     return (tok.decode(reply), "max_new")
+
 
 def chat(model, tok, max_new, temperature, block_size) -> None:
 
@@ -103,20 +122,20 @@ def chat(model, tok, max_new, temperature, block_size) -> None:
         elif reason == "stray":
             print("EOF stray")
 
-if __name__ == "__main__":
 
-    #Configs
-    max_new = 128   
-    temperature = 0.8 
+if __name__ == "__main__":
+    # Configs
+    max_new = 128
+    temperature = 0.8
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     model, tok, block_size = load_sft("fitzgerald_sft.pth", device)
 
-    chat(model=model, tok=tok, block_size=block_size, max_new=max_new, temperature=temperature)
-
-
-
-
-
-
+    chat(
+        model=model,
+        tok=tok,
+        block_size=block_size,
+        max_new=max_new,
+        temperature=temperature,
+    )
