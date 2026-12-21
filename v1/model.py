@@ -73,6 +73,37 @@ class RoPE(nn.Module):
         return torch.cat((out1, out2), dim=-1)
 
 
+class Silu(nn.Module):
+
+    def __init__(self):
+        super().__init__()
+        self.sig = nn.Sigmoid()    
+
+    def forward(self, x):
+        #x * sig(x)
+        sig = self.sig(x)
+        return x * sig
+
+class SwiGLU(nn.Module):
+
+    def __init__(self, dim):
+        super().__init__()
+        self.gated_linear = nn.Linear(dim, dim)
+        self.value = nn.Linear(dim, dim)
+        self.silu = Silu()
+
+    def forward(self, x):
+
+        output = self.gated_linear(x)
+        swish = self.silu(output)
+        value = self.value(x) 
+
+        return swish * value
+
+
+
+
+
 
 
 
