@@ -4,7 +4,11 @@ import torch.nn as nn
 
 import math
 
-from model import RMSNorm, RoPE
+import itertools
+
+import torch.nn.functional as F
+
+from model import RMSNorm, RoPE, SwiGLU
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -132,3 +136,59 @@ def test_rope_moves_to_gpu_and_keeps_bf16():
     assert rope.cos.is_cuda
     x = torch.randn(2, 16, 4, 64, dtype=torch.bfloat16, device="cuda")
     assert rope(x).dtype == torch.bfloat16
+
+
+# ---- SwiGLU ----
+
+
+def n_params(m):
+    return sum(p.numel() for p in m.parameters())
+
+
+@pytest.mark.parametrize("dim, expected", [(1024, 3 * 1024 * 2752), (384, 3 * 384 * 1024)])
+def test_swiglu_param_count(dim, expected):
+    assert n_params(SwiGLU(dim)) == expected
+
+
+def test_swiglu_no_biases():
+    for m in SwiGLU(256).modules():
+        if isinstance(m, nn.Linear):
+            assert m.bias is None
+
+
+def test_swiglu_shape():
+    x = torch.randn(2, 16, 384)
+    assert SwiGLU(384)(x).shape == x.shape
+
+
+def test_swiglu_matches_reference():
+    # down(silu(gate(x)) * up(x)), with the weights taken from your module
+    torch.manual_seed(0)
+    mlp = SwiGLU(384)
+    linears = [m for m in mlp.modules() if isinstance(m, nn.Linear)]
+    down = [m for m in linears if m.out_features == 384]
+    ins = [m for m in linears if m.in_features == 384]
+    assert len(down) == 1, "expected one down projection hidden -> dim"
+    x = torch.randn(2, 16, 384)
+    out = mlp(x)
+    if len(ins) == 1:  # fused gate+up, chunked in two
+        a, b = ins[0](x).chunk(2, dim=-1)
+        pairs = [(a, b), (b, a)]
+    else:
+        pairs = [(g(x), u(x)) for g, u in itertools.permutations(ins, 2)]
+    assert any(torch.allclose(out, down[0](F.silu(g) * u), atol=1e-5) for g, u in pairs)
+
+
+def test_swiglu_grads_reach_all_weights():
+    mlp = SwiGLU(128)
+    mlp(torch.randn(2, 8, 128)).sum().backward()
+    for name, p in mlp.named_parameters():
+        assert p.grad is not None and p.grad.abs().sum() > 0, name
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU")
+def test_swiglu_bf16_autocast():
+    mlp = SwiGLU(384).cuda()
+    x = torch.randn(2, 16, 384, device="cuda", dtype=torch.bfloat16)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        assert mlp(x).dtype == torch.bfloat16

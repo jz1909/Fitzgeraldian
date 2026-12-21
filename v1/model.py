@@ -86,11 +86,16 @@ class Silu(nn.Module):
 
 class SwiGLU(nn.Module):
 
-    def __init__(self, dim):
+    def __init__(self, dim, hidden=None):
         super().__init__()
-        self.gated_linear = nn.Linear(dim, dim)
-        self.value = nn.Linear(dim, dim)
+
+        if hidden is None:
+            hidden = 64 * ((8 * dim // 3 + 63) // 64)
+
+        self.gated_linear = nn.Linear(dim, hidden, bias=False)
+        self.value = nn.Linear(dim, hidden, bias=False)
         self.silu = Silu()
+        self.down = nn.Linear(hidden, dim, bias=False)
 
     def forward(self, x):
 
@@ -98,7 +103,7 @@ class SwiGLU(nn.Module):
         swish = self.silu(output)
         value = self.value(x) 
 
-        return swish * value
+        return self.down(swish * value)
 
 
 
