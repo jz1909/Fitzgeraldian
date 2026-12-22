@@ -193,7 +193,7 @@ def measure_peak_flops(n=8192, reps=20):
 
 def save_checkpoint(run_dir, model, optimizer, corpus, step, elapsed, modelconfig, preconfig):
     state = {
-        "model": model.state_dict(),
+        "model": getattr(model, "_orig_mod", model).state_dict(),  # plain key names even if compiled
         "optimizer": optimizer.state_dict(),
         "step": step,
         "elapsed_s": elapsed,
@@ -210,7 +210,7 @@ def save_checkpoint(run_dir, model, optimizer, corpus, step, elapsed, modelconfi
 
 def load_checkpoint(run_dir, model, optimizer, corpus):
     state = torch.load(run_dir / "ckpt.pt", map_location="cpu", weights_only=False)
-    model.load_state_dict(state["model"])
+    getattr(model, "_orig_mod", model).load_state_dict(state["model"])
     optimizer.load_state_dict(state["optimizer"])
     corpus.rng.bit_generator.state = state["corpus_rng"]
     torch.set_rng_state(state["torch_rng"])
@@ -260,6 +260,7 @@ def main(run_name: str = "m1_full", total_tokens: int = 5_000_000_000, proxy: bo
 
     torch.manual_seed(preconfig.seed)
     model = GPT(modelconfig).to("cuda")
+    model = torch.compile(model)
     corpus = Corpus(seed=preconfig.seed)
     train_GPT(model, corpus, preconfig, modelconfig, "cuda", resume)
 

@@ -13,9 +13,9 @@ class GPTConfig:
 @dataclass
 class PretrainConfig:
     run_name: str
-    batch_size: int = 16  
+    batch_size: int = 32  
     block_size: int = 1024
-    grad_accum: int = 32 
+    grad_accum: int = 16 
     total_tokens: int = 5_000_000_000  # ~2 epochs of PG-19
     lr: float = 6e-4
     min_lr: float = 6e-5
