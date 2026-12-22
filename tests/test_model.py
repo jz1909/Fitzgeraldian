@@ -8,7 +8,7 @@ import itertools
 
 import torch.nn.functional as F
 
-from model import RMSNorm, RoPE, SwiGLU, multiheadAttention
+from model import RMSNorm, RoPE, SwiGLU, block, multiheadAttention
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -273,3 +273,72 @@ def test_attention_bf16_autocast():
         ref = reference_attention(attn, x)
     assert out.dtype == torch.bfloat16
     assert (out.float() - ref.float()).abs().max() < 5e-2
+
+
+# ---- Block ----
+
+
+def block_parts(blk):
+    norms = [m for m in blk.children() if isinstance(m, RMSNorm)]
+    attn = [m for m in blk.children() if isinstance(m, multiheadAttention)]
+    mlp = [m for m in blk.children() if isinstance(m, SwiGLU)]
+    assert len(norms) == 2 and len(attn) == 1 and len(mlp) == 1
+    return norms, attn[0], mlp[0]
+
+
+def test_block_param_count():
+    assert n_params(block(1024, 16, 256)) == 12_650_624
+
+
+def test_block_shape():
+    x = torch.randn(2, 32, 256)
+    assert block(256, 4, 64)(x).shape == x.shape
+
+
+def test_block_is_prenorm():
+    # x + attn(norm1(x)), then h + mlp(norm2(h))
+    torch.manual_seed(0)
+    blk = block(256, 4, 64).eval()
+    (n1, n2), attn, mlp = block_parts(blk)
+    with torch.no_grad():
+        for n in (n1, n2):
+            n.gamma.copy_(torch.rand(256) + 0.5)  # distinct gains, so mixing them up shows
+    x = torch.randn(2, 32, 256)
+    h = x + attn(n1(x))
+    assert torch.allclose(blk(x), h + mlp(n2(h)), atol=1e-5)
+
+
+def test_block_residual_passes_through():
+    # with both output projections zeroed, the block must be the identity
+    blk = block(256, 4, 64).eval()
+    _, attn, mlp = block_parts(blk)
+    with torch.no_grad():
+        attn.proj.weight.zero_()
+        next(m for m in mlp.modules() if isinstance(m, nn.Linear) and m.out_features == 256).weight.zero_()
+    x = torch.randn(2, 32, 256)
+    assert torch.equal(blk(x), x)
+
+
+def test_block_is_causal():
+    torch.manual_seed(0)
+    blk = block(128, 4, 64).eval()
+    x = torch.randn(1, 40, 128)
+    x2 = x.clone()
+    x2[:, 20:] = torch.randn(1, 20, 128)
+    assert torch.allclose(blk(x)[:, :20], blk(x2)[:, :20], atol=1e-6)
+
+
+def test_block_grads_reach_everything():
+    blk = block(128, 4, 64).eval()
+    blk(torch.randn(2, 16, 128)).pow(2).sum().backward()
+    for name, p in blk.named_parameters():
+        assert p.grad is not None and p.grad.abs().sum() > 0, name
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU")
+def test_block_bf16_autocast():
+    blk = block(256, 4, 128).cuda().eval()
+    x = torch.randn(2, 64, 256, device="cuda")
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        out = blk(x)
+    assert torch.isfinite(out).all()

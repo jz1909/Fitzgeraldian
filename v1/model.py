@@ -178,6 +178,31 @@ class multiheadAttention(nn.Module):
         out = self.dropout(out)
 
         return out
+
+class block(nn.Module):
+
+    def __init__(self, dim, n_heads, max_len):
+        super().__init__()
+        self.attention = multiheadAttention(dim, n_heads, max_len)
+        self.preNorm = RMSNorm(dim)
+        self.ffnNorm = RMSNorm(dim)
+        self.ffn = SwiGLU(dim)
+
+
+    def forward(self,x):
+
+        #prenorm
+        prenormed = self.preNorm(x)
+        #attention
+        out = self.attention(prenormed)
+        #add residual
+        h = x + out
+
+        #second norm
+        #second residual
+        return h + self.ffn(self.ffnNorm(h))  
+        
+
         
 
         
