@@ -14,8 +14,9 @@ This is mostly a pedagogical attempt at learning the largest concepts in modern 
 - A ~12M parameter GPT trained on 7 of Fitzgerald's books, then fine-tuned to chat
 - From scratch: attention heads, layer norm, a character tokenizer with chat tokens, the chat template, loss masking, mining conversations out of the novels and his one play, the pretraining and SFT loops, and the chat REPL
 
-**v1: ~200M parameters on PG-19** (in progress, in `v1/`)
-- Shared by all three models below: [PG-19](https://huggingface.co/datasets/emozilla/pg19), 28,541 pre-1919 books, about 2.6B tokens
+**v1: ~244M parameters on PG-19** (in progress, in `v1/`)
+- Shared by all three models below: [PG-19](https://huggingface.co/datasets/emozilla/pg19), 28,541 pre-1919 books, about 2.6B tokens, trained for about 2 passes (5B tokens)
+- Each model is about 244M parameters (1024 wide, 14 layers, 16 heads), trained with the same tokenizer, data and compute budget so they can be compared
 - From scratch: cleaning the books (stripping Gutenberg boilerplate, unwrapping prose without flattening poetry), a byte-level BPE tokenizer trainer with a 32k vocabulary (tiktoken only does the fast encoding), and a loader that streams token windows straight from disk
 
 **v1, Model 1: the modern baseline** (writing it now)

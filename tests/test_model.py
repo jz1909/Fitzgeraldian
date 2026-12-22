@@ -8,7 +8,7 @@ import itertools
 
 import torch.nn.functional as F
 
-from model import RMSNorm, RoPE, SwiGLU, block, multiheadAttention
+from model import GPT, GPTConfig, RMSNorm, RoPE, SwiGLU, block, multiheadAttention
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -342,3 +342,98 @@ def test_block_bf16_autocast():
     with torch.autocast("cuda", dtype=torch.bfloat16):
         out = blk(x)
     assert torch.isfinite(out).all()
+
+
+# ---- GPT ----
+
+TINY = dict(vocab_size=512, dim=128, n_layers=2, n_heads=4, max_len=64)
+
+
+def test_gpt_param_count_full():
+    with torch.device("meta"):  # no memory, just shapes
+        model = GPT(GPTConfig())
+    assert n_params(model) == 244_218_624  # untied: 210,664,192 + 32768*1024
+
+
+def test_gpt_param_count_proxy():
+    with torch.device("meta"):
+        model = GPT(GPTConfig(dim=512, n_layers=10, n_heads=8))
+    assert n_params(model) == 65_679_104  # untied: 48,901,888 + 32768*512
+
+
+def test_gpt_weights_untied():
+    model = GPT(GPTConfig(**TINY))
+    embs = [m for m in model.modules() if isinstance(m, nn.Embedding)]
+    assert len(embs) == 1
+    assert model.lm_head.weight is not embs[0].weight
+    assert model.lm_head.bias is None
+
+
+def test_gpt_init_stds():
+    torch.manual_seed(0)
+    cfg = GPTConfig(dim=512, n_layers=10, n_heads=8)
+    model = GPT(cfg)
+    assert abs(model.lm_head.weight.std().item() - 0.02) < 1e-3
+    small = 0.02 / math.sqrt(2 * cfg.n_layers)
+    for blk in model.blocks:
+        assert abs(blk.attention.proj.weight.std().item() - small) < 5e-4
+        assert abs(blk.attention.query.weight.std().item() - 0.02) < 1e-3
+    for m in model.modules():
+        if isinstance(m, RMSNorm):
+            assert torch.all(m.gamma == 1)
+
+
+def test_gpt_shapes_and_no_targets():
+    model = GPT(GPTConfig(**TINY))
+    idx = torch.randint(0, 512, (2, 32))
+    logits, loss = model(idx)
+    assert logits.shape == (2, 32, 512)
+    assert loss is None
+    _, loss = model(idx, idx)
+    assert loss.shape == () and loss.dtype == torch.float32
+
+
+def test_gpt_initial_loss_real_batch():
+    from corpus import Corpus
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(dim=256, n_layers=4, n_heads=4, max_len=256))
+    x, y = Corpus(seed=0).get_batch("validation", 256, 8)
+    with torch.no_grad():
+        _, loss = model(x, y)
+    assert abs(loss.item() - math.log(32768)) < 0.1, loss.item()
+
+
+def test_gpt_is_causal():
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(**TINY)).eval()
+    idx = torch.randint(0, 512, (1, 40))
+    idx2 = idx.clone()
+    idx2[:, 20:] = torch.randint(0, 512, (1, 20))
+    with torch.no_grad():
+        a, _ = model(idx)
+        b, _ = model(idx2)
+    assert torch.allclose(a[:, :20], b[:, :20], atol=1e-5)
+
+
+def test_gpt_overfits_one_batch():
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(**TINY)).eval()  # eval: no dropout
+    x = torch.randint(0, 512, (4, 32))
+    y = torch.roll(x, -1, dims=1)
+    opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
+    for _ in range(150):
+        _, loss = model(x, y)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+    assert loss.item() < 0.1, loss.item()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU")
+def test_gpt_bf16_autocast():
+    model = GPT(GPTConfig(**TINY)).cuda()
+    idx = torch.randint(0, 512, (2, 64), device="cuda")
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        logits, loss = model(idx, idx)
+    assert torch.isfinite(logits.float()).all() and torch.isfinite(loss)
+    assert loss.dtype == torch.float32

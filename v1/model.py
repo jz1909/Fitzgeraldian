@@ -1,8 +1,11 @@
 import torch
 import torch.nn as nn
+import math
 from torch.nn import functional as F
+from config import GPTConfig
 
-dropout = 0.2
+
+dropout = 0.0
 
 
 class RMSNorm(nn.Module):
@@ -160,16 +163,19 @@ class multiheadAttention(nn.Module):
         #Apply RoPE
 
         
-        #-> (B, H, T, T)
-        wei = q@k.transpose(2,3)
+        # ---- handwirtten naive attention  ----
+        # #-> (B, H, T, T)
+        # wei = q@k.transpose(2,3)
+        #
+        # wei = wei.masked_fill(torch.tril(torch.ones(T, T, device = x.device)) == 0, float("-inf"))
+        #
+        # wei = wei / D**0.5
+        #
+        # wei = F.softmax(wei,dim=3).type_as(v)
+        # #(B, H, T, T) @ (B, H, T, D) -> (B, H, T, D)
+        # out = wei @ v
 
-        wei = wei.masked_fill(torch.tril(torch.ones(T, T, device = x.device)) == 0, float("-inf"))
-
-        wei = wei / D**0.5
-
-        wei = F.softmax(wei,dim=3).type_as(v)
-        #(B, H, T, T) @ (B, H, T, D) -> (B, H, T, D)
-        out = wei @ v
+        out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
 
         # -> (B, T, H, D) -> (B, T, C)
         out = out.transpose(1, 2).contiguous().view(B, T, C)
@@ -201,6 +207,63 @@ class block(nn.Module):
         #second norm
         #second residual
         return h + self.ffn(self.ffnNorm(h))  
+
+class GPT(nn.Module):
+
+    def __init__(self, config:GPTConfig):
+        super().__init__()
+        self.vocab_size = config.vocab_size
+        self.dim = config.dim
+        self.n_layers = config.n_layers
+        self.n_heads = config.n_heads
+        self.max_len = config.max_len
+        self.token_embedding_table = nn.Embedding(self.vocab_size, self.dim)
+        self.norm = RMSNorm(self.dim)
+        self.lm_head = nn.Linear(self.dim, self.vocab_size, bias=False)
+
+        self.blocks = nn.ModuleList([block(self.dim, self.n_heads, self.max_len) for _ in range(self.n_layers)])
+
+        self.apply(self._init_weights)
+
+        stdout = 0.02/math.sqrt(2 * config.n_layers)
+        for blk in self.blocks:
+            nn.init.normal_(blk.attention.proj.weight, std = stdout) 
+            nn.init.normal_(blk.ffn.down.weight, std = stdout)
+
+    def _init_weights(self, m):
+
+        if isinstance(m, nn.Linear):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+            if m.bias is not None:
+                nn.init.zeros_(m.bias)
+        elif isinstance(m, nn.Embedding):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+
+    def forward(self, idx, targets=None):
+
+        #Embedding
+        token_embeddings = self.token_embedding_table(idx)
+        x = token_embeddings
+
+        #Blocks
+        for blk in self.blocks:
+            x = blk(x)
+        #RMSNorm
+        x = self.norm(x)
+        #logits
+        logits = self.lm_head(x)
+        if targets is None:
+            loss = None
+        else:
+            B, T, C = logits.shape
+            logits = logits.view(B*T, C)
+            targets = targets.reshape(B*T)
+            loss = F.cross_entropy(logits.float(), targets)
+
+        return logits, loss
+
+
+
         
 
         

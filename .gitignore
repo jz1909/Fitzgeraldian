@@ -19,3 +19,4 @@ data/pg19_data/data/
 data/pg19_data/clean/
 data/pg19_data/*tok_sample.txt
 data/pg19_data/tokens/
+runs/
