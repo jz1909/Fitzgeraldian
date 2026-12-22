@@ -8,7 +8,7 @@ import itertools
 
 import torch.nn.functional as F
 
-from model import RMSNorm, RoPE, SwiGLU
+from model import RMSNorm, RoPE, SwiGLU, multiheadAttention
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -192,3 +192,84 @@ def test_swiglu_bf16_autocast():
     x = torch.randn(2, 16, 384, device="cuda", dtype=torch.bfloat16)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         assert mlp(x).dtype == torch.bfloat16
+
+
+# ---- Attention ----
+
+
+def reference_attention(attn, x):
+    # QK-norm -> RoPE -> causal SDPA -> proj, using the module's own weights
+    B, T, C = x.shape
+    H, D = attn.n_heads, C // attn.n_heads
+    norms = [m for m in attn.children() if isinstance(m, RMSNorm)]
+    assert len(norms) == 2, "expected a q_norm and a k_norm (RMSNorm over head_dim)"
+    q = attn.query(x).view(B, T, H, D)
+    k = attn.key(x).view(B, T, H, D)
+    v = attn.value(x).view(B, T, H, D)
+    q, k = norms[0](q), norms[1](k)
+    rope = RoPE(D, 512).to(x.device)
+    q, k = rope(q), rope(k)
+    q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+    y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+    return attn.proj(y.transpose(1, 2).reshape(B, T, C))
+
+
+def test_attention_param_count():
+    attn = multiheadAttention(1024, 16, 256)
+    assert n_params(attn) == 4 * 1024 * 1024 + 2 * 64
+
+
+def test_attention_no_biases():
+    for m in multiheadAttention(256, 4, 64).modules():
+        if isinstance(m, nn.Linear):
+            assert m.bias is None
+
+
+@pytest.mark.parametrize("n_heads", [1, 4, 16])
+def test_attention_shape(n_heads):
+    x = torch.randn(2, 32, 256)
+    assert multiheadAttention(256, n_heads, 64)(x).shape == x.shape
+
+
+@pytest.mark.parametrize("n_heads", [1, 8])
+def test_attention_matches_sdpa(n_heads):
+    torch.manual_seed(0)
+    attn = multiheadAttention(256, n_heads, 128).eval()
+    x = torch.randn(2, 100, 256)
+    assert torch.allclose(attn(x), reference_attention(attn, x), atol=1e-5)
+
+
+def test_attention_grads_match_sdpa():
+    torch.manual_seed(0)
+    attn = multiheadAttention(128, 4, 64).eval()
+    x1 = torch.randn(2, 50, 128, requires_grad=True)
+    x2 = x1.detach().clone().requires_grad_(True)
+    attn(x1).pow(2).sum().backward()
+    mine = {n: p.grad.clone() for n, p in attn.named_parameters()}
+    attn.zero_grad()
+    reference_attention(attn, x2).pow(2).sum().backward()
+    assert torch.allclose(x1.grad, x2.grad, atol=1e-4)
+    for n, p in attn.named_parameters():
+        assert torch.allclose(mine[n], p.grad, atol=1e-4), n
+
+
+def test_attention_is_causal():
+    torch.manual_seed(0)
+    attn = multiheadAttention(128, 4, 64).eval()
+    x = torch.randn(1, 40, 128)
+    x2 = x.clone()
+    x2[:, 20:] = torch.randn(1, 20, 128)  # change only the future
+    assert torch.allclose(attn(x)[:, :20], attn(x2)[:, :20], atol=1e-6)
+    assert not torch.allclose(attn(x)[:, 20:], attn(x2)[:, 20:], atol=1e-3)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU")
+def test_attention_bf16_autocast():
+    torch.manual_seed(0)
+    attn = multiheadAttention(256, 4, 128).cuda().eval()
+    x = torch.randn(2, 64, 256, device="cuda")
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        out = attn(x)
+        ref = reference_attention(attn, x)
+    assert out.dtype == torch.bfloat16
+    assert (out.float() - ref.float()).abs().max() < 5e-2

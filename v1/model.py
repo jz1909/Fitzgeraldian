@@ -1,5 +1,8 @@
 import torch
 import torch.nn as nn
+from torch.nn import functional as F
+
+dropout = 0.2
 
 
 class RMSNorm(nn.Module):
@@ -104,6 +107,84 @@ class SwiGLU(nn.Module):
         value = self.value(x) 
 
         return self.down(swish * value)
+
+class multiheadAttention(nn.Module):
+
+    def __init__(self, dim, n_heads, max_len):
+        super().__init__()
+
+        self.head_size = dim//n_heads
+        self.n_heads = n_heads
+        self.dim = dim
+        self.key = nn.Linear(dim, dim, bias=False)
+        self.query = nn.Linear(dim, dim, bias=False) 
+        self.value = nn.Linear(dim, dim, bias=False) 
+        self.dropout = nn.Dropout(dropout)
+        self.proj = nn.Linear(dim, dim, bias=False)
+        self.RoPE = RoPE(self.head_size, max_len)
+        self.q_norm = RMSNorm(self.head_size)
+        self.k_norm = RMSNorm(self.head_size)
+    
+    def forward(self, x):
+        B = x.shape[0]
+        T = x.shape[1]
+        H = self.n_heads
+        D = self.head_size
+        C = self.dim
+
+        #Note that this bypasses the single head design that is then stacked 
+
+        #In v0, we took q, k, v as (C, D) size and created H independent heads then stacked to get (B, T, H * D) = (B,T,C)
+
+        #In v1, we directly take q to be (B, T, C) the split it into independent heads (B, H, T, D), that way, we're keeping heads separate computations while keeping everything in one large matrix
+
+        #(B, T, C) @ (C, C)
+        q = self.query(x)
+        #(B, T, H, D) -> (B, H, T, D)
+        q = q.view(B, T, H, D)
+        #qk norm to prevent qk normed values blowing up, creating one hot
+        q = self.q_norm(q)
+        q = self.RoPE(q)
+        q = q.transpose(1, 2)
+
+
+        k = self.key(x)
+        k = k.view(B, T, H, D)
+        k = self.k_norm(k)
+        k = self.RoPE(k)
+        k = k.transpose(1, 2)
+
+        v = self.value(x)
+        v = v.view(B, T, H, D).transpose(1, 2)
+
+        #Apply RoPE
+
+        
+        #-> (B, H, T, T)
+        wei = q@k.transpose(2,3)
+
+        wei = wei.masked_fill(torch.tril(torch.ones(T, T, device = x.device)) == 0, float("-inf"))
+
+        wei = wei / D**0.5
+
+        wei = F.softmax(wei,dim=3).type_as(v)
+        #(B, H, T, T) @ (B, H, T, D) -> (B, H, T, D)
+        out = wei @ v
+
+        # -> (B, T, H, D) -> (B, T, C)
+        out = out.transpose(1, 2).contiguous().view(B, T, C)
+
+        out = self.proj(out)
+        out = self.dropout(out)
+
+        return out
+        
+
+        
+
+
+
+
 
 
 
