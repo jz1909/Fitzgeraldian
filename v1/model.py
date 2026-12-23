@@ -262,6 +262,40 @@ class GPT(nn.Module):
 
         return logits, loss
 
+    @torch.no_grad()
+    def generate(self, idx, max_new_tokens, temperature=1.0, top_k=None):
+
+        if len(idx) > self.max_len:
+            idx = idx[-self.max_len:]
+
+        idx = torch.tensor([idx], dtype=torch.long, device=self.lm_head.weight.device)
+
+        reply = []
+
+        for _ in range(max_new_tokens):
+            logits, _ = self.forward(idx[:, -self.max_len:])
+
+            logits = logits[:,-1,:]
+            logits = logits/temperature
+
+            if top_k is not None:
+                k_highest, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+
+                logits[logits<k_highest[:, [-1]]] = -float('inf')
+                
+
+            probs = F.softmax(logits.float(), dim=-1)
+            next_id = torch.multinomial(probs, 1)
+
+            reply.append(next_id.item())
+            idx = torch.cat([idx, next_id], dim = 1)
+
+        return reply
+
+
+
+
+
 
 
         
